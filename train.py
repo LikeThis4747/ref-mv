@@ -52,6 +52,10 @@ def main():
     parser.add_argument("--ref_model_path", type=str, default=None)
     parser.add_argument("--ref_iteration", type=int, default=None)
     parser.add_argument("--joint_checkpoint", type=str, default=None)
+    parser.add_argument(
+        "--joint_after_iter", type=int, default=0,
+        help="Start joint training on surfel steps after this iteration",
+    )
     parser.add_argument("--mv_checkpoint", type=str, default="maddog241/mvinverse")
     parser.add_argument("--keep_ref_albedo", action="store_true",
                         help="Use Ref albedo with MVInverse metallic and roughness")
@@ -69,6 +73,8 @@ def main():
     parser.add_argument("--num_views", type=int, default=2)
 
     args = parser.parse_args(sys.argv[1:])
+    if not 0 <= args.joint_after_iter < args.iterations:
+        parser.error("--joint_after_iter must be nonnegative and less than --iterations")
     if not 1 <= args.gs_feature_dim <= 16:
         parser.error("--gs_feature_dim must be between 1 and 16 (8 of 24 rasterizer channels are reserved)")
     if (args.ref_model_path is None) != (args.ref_iteration is None):
@@ -124,6 +130,7 @@ def main():
         ref_model_path=args.ref_model_path,
         ref_iteration=args.ref_iteration,
         joint_checkpoint=args.joint_checkpoint,
+        joint_after_iter=args.joint_after_iter,
         mv_checkpoint=args.mv_checkpoint,
         gs_feature_lr=args.gs_feature_lr,
         gs_patch_lr=args.gs_patch_lr,
