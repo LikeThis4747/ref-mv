@@ -74,16 +74,19 @@ def show(ax, title, tensor=None, mode="rgb"):
     ax.imshow(as_image(tensor, mode))
 
 
-def show_feature(ax, tensor):
+def show_feature(ax, tensor, title):
     ax.axis("off")
     if tensor is None:
-        ax.set_title("GS Feature (1D)", fontsize=10, pad=5)
+        ax.set_title(title, fontsize=10, pad=5)
         ax.text(0.5, 0.5, "N/A", ha="center", va="center", fontsize=16)
+        return
+    if tensor.shape[0] != 1:
+        ax.set_title(title, fontsize=10, pad=5)
         return
     feature = tensor.detach().float().squeeze().cpu()
     scale = max(torch.quantile(feature.abs().flatten(), 0.99).item(), 1e-8)
     ax.set_title(
-        f"GS Feature (1D) | min {feature.min():.3g}, max {feature.max():.3g}",
+        f"{title} | min {feature.min():.3g}, max {feature.max():.3g}",
         fontsize=10,
         pad=5,
     )
@@ -105,6 +108,7 @@ def load_scene(model_path: Path, iteration: int):
 
     # cfg_args stores the initial value. Match train.py after indirect lighting starts.
     opt.indirect = int(iteration >= opt.indirect_from_iter)
+    opt.keep_ref_albedo = getattr(cfg, "keep_ref_albedo", False)
 
     gaussians = GaussianModel(dataset.sh_degree)
     gaussians.enlarge_scale = opt.enlarge_scale
@@ -146,10 +150,13 @@ def render_checkpoint(model_path: Path, iteration: int, camera_index: int):
     feature_map = None
     init_images = None
     run_config = read_run_config(model_path / "run_config.txt")
+    feature_source = getattr(cfg, "joint_feature_source", "gs") if joint_path.exists() else "gs"
+    feature_dim = getattr(cfg, f"{feature_source}_feature_dim", 1) if joint_path.exists() else 1
     joint_model, _ = initialize_joint(
         gaussians=gaussians,
         mv_checkpoint=run_config.get("mv_checkpoint", "maddog241/mvinverse"),
-        feature_dim=1,
+        feature_dim=feature_dim,
+        feature_source=feature_source,
         feature_lr=float(run_config.get("gs_feature_lr", 0.001)),
         patch_lr=float(run_config.get("gs_patch_lr", 5e-5)),
         joint_checkpoint=str(joint_path) if joint_path.exists() else None,
@@ -194,7 +201,6 @@ def render_checkpoint(model_path: Path, iteration: int, camera_index: int):
             gaussians,
             pipe,
             background,
-            gaussian_feature=gaussians.get_gs_feature if joint_model else None,
         )
         ref_pkg = shade_surfel(
             camera,
@@ -249,7 +255,8 @@ def render_checkpoint(model_path: Path, iteration: int, camera_index: int):
                 name: image.detach().float().cpu()
                 for name, image in init_images.items()
             }
-    return images, init_images
+    feature_title = "Coord Feature (1D)" if feature_source == "coord" else "GS Feature (1D)"
+    return images, init_images, feature_title
 
 
 def main():
@@ -280,7 +287,7 @@ def main():
     ]
     modes = {"Normal": "normal"}
     for iteration in iterations:
-        images, init_images = render_checkpoint(model_path, iteration, args.camera_index)
+        images, init_images, feature_title = render_checkpoint(model_path, iteration, args.camera_index)
         if not args.init_only:
             output = output_dir / f"{iteration:06d}_cam{args.camera_index:03d}.png"
             fig, axes = plt.subplots(4, 4, figsize=(16, 12))
@@ -291,7 +298,7 @@ def main():
             for row, names in enumerate(order):
                 for col, name in enumerate(names):
                     if name == "GS Feature (1D)":
-                        show_feature(axes[row, col], images[name])
+                        show_feature(axes[row, col], images[name], feature_title)
                     else:
                         show(axes[row, col], name, images[name], modes.get(name, "rgb"))
             fig.tight_layout(rect=(0, 0, 1, 0.97))
@@ -306,7 +313,7 @@ def main():
             fig, axes = plt.subplots(1, 4, figsize=(16, 4))
             fig.suptitle(
                 f"{model_path.name} | iteration {iteration} | "
-                "MVInverse with zero-initialized GS feature",
+                "MVInverse with zero residual",
                 fontsize=14,
             )
             for axis, name in zip(axes, init_images):

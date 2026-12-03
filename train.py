@@ -62,6 +62,11 @@ def main():
     parser.add_argument("--gs_feature_dim", type=int, default=1,
                         help="Per-Gaussian conditioning feature dimension (1–16)")
     parser.add_argument("--gs_feature_lr", type=float, default=0.001)
+    parser.add_argument("--joint_feature_source", choices=("gs", "coord"), default="gs")
+    parser.add_argument("--coord_feature_dim", type=int, default=16)
+    parser.add_argument("--coord_feature_lr", type=float, default=0.001)
+    parser.add_argument("--coord_bounds", type=Path,
+                        help="Fixed visible-surface bounds JSON; defaults to coord_bounds.json in the dataset")
     parser.add_argument("--gs_patch_lr", type=float, default=5e-5)
     parser.add_argument(
         "--joint_envmap_lr",
@@ -75,7 +80,16 @@ def main():
     args = parser.parse_args(sys.argv[1:])
     if not 0 <= args.joint_after_iter < args.iterations:
         parser.error("--joint_after_iter must be nonnegative and less than --iterations")
-    if not 1 <= args.gs_feature_dim <= 16:
+    if args.joint_feature_source == "coord" and args.coord_feature_dim < 1:
+        parser.error("--coord_feature_dim must be positive")
+    if args.joint_feature_source == "coord" and args.joint_checkpoint is None:
+        args.coord_bounds = args.coord_bounds or Path(args.source_path) / "coord_bounds.json"
+        if not args.coord_bounds.is_file():
+            parser.error(f"Missing coordinate bounds: {args.coord_bounds}. Run scripts/experiments/coord_bounds.py.")
+        args.coord_bounds = str(args.coord_bounds.resolve())
+    elif args.coord_bounds is not None:
+        args.coord_bounds = str(args.coord_bounds.resolve())
+    if args.joint_feature_source == "gs" and not 1 <= args.gs_feature_dim <= 16:
         parser.error("--gs_feature_dim must be between 1 and 16 (8 of 24 rasterizer channels are reserved)")
     if (args.ref_model_path is None) != (args.ref_iteration is None):
         parser.error("--ref_model_path and --ref_iteration must be provided together")
@@ -114,6 +128,10 @@ def main():
     with open(os.path.join(args.model_path, "run_config.txt"), "a", encoding="utf-8") as log:
         log.write(f"[{datetime.now().isoformat(timespec='seconds')}]\n")
         log.write(f"command={shlex.join([sys.executable, *sys.argv])}\n")
+        log.write(f"joint_feature_source={args.joint_feature_source}\n")
+        log.write(f"coord_feature_dim={args.coord_feature_dim}\n")
+        log.write(f"coord_feature_lr={args.coord_feature_lr}\n")
+        log.write(f"coord_bounds={args.coord_bounds}\n")
         log.write(f"gs_feature_dim={args.gs_feature_dim}\n")
         log.write(f"gs_feature_lr={args.gs_feature_lr}\n")
         log.write(f"gs_patch_lr={args.gs_patch_lr}\n")
@@ -137,7 +155,10 @@ def main():
         joint_envmap_lr=args.joint_envmap_lr,
         neighbor_k=args.neighbor_k,
         num_views=args.num_views,
-        feature_dim=args.gs_feature_dim,
+        feature_source=args.joint_feature_source,
+        coord_bounds=args.coord_bounds,
+        feature_dim=args.coord_feature_dim if args.joint_feature_source == "coord" else args.gs_feature_dim,
+        coord_feature_lr=args.coord_feature_lr,
     )
 
     print("Optimizing " + args.model_path)

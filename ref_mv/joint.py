@@ -1,3 +1,4 @@
+import json
 import math
 import os
 import random
@@ -12,10 +13,24 @@ PATCH_SIZE = 14
 class RefMVModel(nn.Module):
     """Minimal Ref-Gaussian to MVInverse conditioning bridge."""
 
-    def __init__(self, gaussians, mvinverse, feature_dim):
+    def __init__(self, gaussians, mvinverse, feature_dim, coord_bounds=None):
         super().__init__()
         self.gaussians = gaussians
         self.mvinverse = mvinverse.eval().requires_grad_(False)
+        self.feature_dim = feature_dim
+        self.feature_source = "gs" if coord_bounds is None else "coord"
+        if coord_bounds is not None:
+            bounds = torch.as_tensor(coord_bounds, dtype=torch.float32)
+            if bounds.shape != (2, 3) or not (bounds.isfinite().all() and (bounds[1] > bounds[0]).all()):
+                raise ValueError("Coordinate bounds must contain finite [min, max] XYZ with positive extents")
+            self.register_buffer("coord_bounds", bounds)
+            self.coord_mlp = nn.Sequential(
+                nn.Linear(63, 64), nn.ReLU(),
+                nn.Linear(64, 64), nn.ReLU(),
+                nn.Linear(64, feature_dim),
+            )
+            nn.init.zeros_(self.coord_mlp[-1].weight)
+            nn.init.zeros_(self.coord_mlp[-1].bias)
         self.gs_patch_embed = nn.Conv2d(
             feature_dim,
             1024,
@@ -29,9 +44,32 @@ class RefMVModel(nn.Module):
         self.mvinverse.eval()
         return self
 
+    def query_coord_feature(self, camera, regularizations):
+        from utils.point_utils import depths_to_points
+
+        depth = regularizations["surf_depth"].detach()
+        with torch.no_grad():
+            world = depths_to_points(camera, depth)
+            valid = (depth.isfinite() & (depth > 0) & (regularizations["render_alpha"] > 0)).flatten()
+            lower, upper = self.coord_bounds
+            xyz = 2 * (world[valid] - lower) / (upper - lower) - 1
+            encoded = [xyz]
+            for level in range(10):
+                angle = (2 ** level * math.pi) * xyz
+                encoded.extend((angle.sin(), angle.cos()))
+            encoded = torch.cat(encoded, dim=-1)
+
+        coord_feature = self.coord_mlp(encoded)
+        pixels = coord_feature.new_zeros((depth.numel(), self.feature_dim))
+        pixels[valid] = coord_feature
+        return pixels.reshape(camera.image_height, camera.image_width, self.feature_dim).permute(2, 0, 1)
+
     def forward(self, cameras, pipe, background, opt,
                 reuse_rasterization=True):
-        from gaussian_renderer import rasterize_surfel, render_surfel, shade_surfel
+        from gaussian_renderer import (
+            compute_2dgs_normal_and_regularizations,
+            rasterize_surfel, render_surfel, shade_surfel,
+        )
 
         if not cameras:
             raise ValueError("RefMVModel requires at least one camera")
@@ -55,11 +93,16 @@ class RefMVModel(nn.Module):
                 self.gaussians,
                 pipe,
                 background,
-                gaussian_feature=self.gaussians.get_gs_feature,
+                gaussian_feature=self.gaussians.get_gs_feature if self.feature_source == "gs" else None,
             )
             images.append(camera.original_image[:3])
             rasterized_views.append(rasterized)
-            feature_maps.append(rasterized["gs_feature"])
+            if self.feature_source == "coord":
+                regularizations = compute_2dgs_normal_and_regularizations(rasterized["allmap"], camera, pipe)
+                rasterized["regularizations"] = regularizations
+                feature_maps.append(self.query_coord_feature(camera, regularizations))
+            else:
+                feature_maps.append(rasterized["gs_feature"])
 
         images = torch.stack(images)
         features = torch.stack(feature_maps)
@@ -85,7 +128,7 @@ class RefMVModel(nn.Module):
                 "metallic": material["metallic"][0, index],
                 "roughness": material["roughness"][0, index],
             }
-            if reuse_rasterization:
+            if reuse_rasterization or self.feature_source == "coord":
                 render_pkg = shade_surfel(
                     camera,
                     self.gaussians,
@@ -189,7 +232,8 @@ class CameraSampler:
 
 
 def initialize_joint(gaussians, mv_checkpoint, feature_dim, feature_lr,
-                     patch_lr, joint_checkpoint=None, expected_iteration=None):
+                     patch_lr, joint_checkpoint=None, expected_iteration=None,
+                     feature_source="gs", coord_bounds=None, coord_feature_lr=0.001):
     from inference import load_model
 
     state = None
@@ -199,9 +243,13 @@ def initialize_joint(gaussians, mv_checkpoint, feature_dim, feature_lr,
             raise ValueError("joint_checkpoint requires a loaded Ref saved iteration")
         state = torch.load(joint_checkpoint, map_location="cpu", weights_only=False)
         required = {
-            "iteration", "gaussian_feature", "gs_patch_embed",
-            "num_gaussians", "feature_dim",
-        }
+            "iteration", "gs_patch_embed", "feature_dim",
+        } | (
+            {"gaussian_feature", "num_gaussians"} if feature_source == "gs"
+            else {"coord_mlp", "coord_bounds"}
+        )
+        if state.get("feature_source", "gs") != feature_source:
+            raise ValueError("Joint checkpoint feature source does not match --joint_feature_source")
         missing = required.difference(state)
         if missing:
             raise ValueError(f"joint checkpoint is missing keys: {sorted(missing)}")
@@ -215,20 +263,31 @@ def initialize_joint(gaussians, mv_checkpoint, feature_dim, feature_lr,
                 f"joint checkpoint feature_dim {state['feature_dim']} does not match "
                 f"requested {feature_dim}"
             )
-        if state["num_gaussians"] != gaussians.get_xyz.shape[0]:
+        if feature_source == "gs" and state["num_gaussians"] != gaussians.get_xyz.shape[0]:
             raise ValueError(
                 f"joint checkpoint has {state['num_gaussians']} Gaussians, loaded Ref "
                 f"iteration has {gaussians.get_xyz.shape[0]}"
             )
-        initial_feature = state["gaussian_feature"]
+        if feature_source == "gs":
+            initial_feature = state["gaussian_feature"]
+        else:
+            coord_bounds = state["coord_bounds"]
 
-    gaussians.initialize_gs_feature(feature_dim, feature_lr, initial_feature)
+    if feature_source == "gs":
+        gaussians.initialize_gs_feature(feature_dim, feature_lr, initial_feature)
+    elif state is None:
+        with open(coord_bounds, encoding="utf-8") as stream:
+            coord_bounds = json.load(stream)["bounds"]
     device = gaussians.get_xyz.device
     mvinverse = load_model(mv_checkpoint, device)
-    model = RefMVModel(gaussians, mvinverse, feature_dim).to(device)
+    model = RefMVModel(gaussians, mvinverse, feature_dim, coord_bounds).to(device)
     if state is not None:
         model.gs_patch_embed.load_state_dict(state["gs_patch_embed"])
     patch_optimizer = torch.optim.Adam(model.gs_patch_embed.parameters(), lr=patch_lr)
+    if feature_source == "coord":
+        if state is not None:
+            model.coord_mlp.load_state_dict(state["coord_mlp"])
+        patch_optimizer.add_param_group({"params": model.coord_mlp.parameters(), "lr": coord_feature_lr})
     return model, patch_optimizer
 
 
@@ -239,12 +298,17 @@ def joint_checkpoint_path(model_path, iteration):
 def save_joint_checkpoint(model_path, iteration, model, gaussians):
     state = {
         "iteration": iteration,
-        "gaussian_feature": gaussians.get_gs_feature.detach().cpu(),
+        "feature_source": model.feature_source,
         "gs_patch_embed": {
             key: value.detach().cpu()
             for key, value in model.gs_patch_embed.state_dict().items()
         },
-        "num_gaussians": gaussians.get_xyz.shape[0],
-        "feature_dim": gaussians.gs_feature_dim,
+        "feature_dim": model.feature_dim,
     }
+    if model.feature_source == "gs":
+        state["gaussian_feature"] = gaussians.get_gs_feature.detach().cpu()
+        state["num_gaussians"] = gaussians.get_xyz.shape[0]
+    else:
+        state["coord_bounds"] = model.coord_bounds.detach().cpu()
+        state["coord_mlp"] = {key: value.detach().cpu() for key, value in model.coord_mlp.state_dict().items()}
     torch.save(state, joint_checkpoint_path(model_path, iteration))
