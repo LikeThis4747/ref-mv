@@ -6,6 +6,8 @@
 
 ## 当前方案
 
+- 2026-12-03：[三维坐标条件特征首轮方案](plans/2026-12-03-coordinate-conditioned-mvinverse-first-pass.md)（实施细节待讨论，承接[伪代码草案](plans/2026-12-03-coordinate-conditioned-mvinverse-pseudocode.md)和[框架草案](plans/2026-12-03-coordinate-conditioned-mvinverse.md)）
+
 - 2026-11-20：[参考 PGSR 的联合训练视角选择](plans/2026-11-20-pgsr-view-selection.md)（待实施）
 
 - 2026-11-14：[材质 GT loss 实施方案](plans/2026-11-14-material-gt-loss.md)（增量实验功能）

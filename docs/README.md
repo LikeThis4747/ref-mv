@@ -1,5 +1,9 @@
 # 文档导航与留痕规范
 
+## WSL 文件链接
+
+- 在 Codex 聊天中引用本地 WSL 仓库的文档或代码时，使用正斜杠 UNC 绝对路径，例如 `[joint.py](//wsl.localhost/Ubuntu-24.04/home/likethis/ref-mv/ref_mv/joint.py)`。该格式直接链接 WSL 原文件。
+
 ## 当前入口
 
 - `STATUS.md`：当前阶段、下一步和边界的短摘要。

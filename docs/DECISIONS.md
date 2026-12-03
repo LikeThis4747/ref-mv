@@ -160,3 +160,8 @@
 - `docs/STATUS.md` 仍是简短的当前快照，但阶段切换前保存到 `docs/archive/status/`。`docs/DECISIONS.md` 采用追加式修订，重大整理前可保存决定快照。
 - 短期和长期记忆继续分层；旧记忆进入 `docs/memory/archive/`，不得静默覆盖。长期记忆按日期追加，失效内容通过新记录说明。
 - 本决定只替代 D-003、D-005 和 D-017 中“当前文件可直接原地更新”的文档管理含义，不改变其中的代码结构、训练边界和已确认实现方案。
+
+
+## 2026-12-03 Codex 聊天中的 WSL 文件链接
+
+在 Codex 聊天中引用本地 WSL 仓库的文档或代码时，使用正斜杠 UNC 绝对路径，例如 `[joint.py](//wsl.localhost/Ubuntu-24.04/home/likethis/ref-mv/ref_mv/joint.py)`。该格式直接链接 WSL 原文件。 文档链接已由用户验证。
