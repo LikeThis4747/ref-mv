@@ -72,6 +72,8 @@ def main():
         help="Temporary Blender-only diagnostic: use GT depth for coord feature queries only",
     )
     parser.add_argument("--gs_patch_lr", type=float, default=5e-5)
+    parser.add_argument("--lambda_patch_residual", type=float, default=1e-3,
+                        help="Weight for mean squared patch-token residual (0 disables the loss)")
     parser.add_argument(
         "--joint_envmap_lr",
         type=float,
@@ -82,6 +84,8 @@ def main():
     parser.add_argument("--num_views", type=int, default=2)
 
     args = parser.parse_args(sys.argv[1:])
+    if not 0.0 <= args.lambda_patch_residual < float("inf"):
+        parser.error("--lambda_patch_residual must be finite and nonnegative")
     if not 0 <= args.joint_after_iter < args.iterations:
         parser.error("--joint_after_iter must be nonnegative and less than --iterations")
     if args.debug_coord_gt_depth and args.joint_feature_source != "coord":
@@ -146,6 +150,7 @@ def main():
         log.write(f"gs_feature_dim={args.gs_feature_dim}\n")
         log.write(f"gs_feature_lr={args.gs_feature_lr}\n")
         log.write(f"gs_patch_lr={args.gs_patch_lr}\n")
+        log.write(f"lambda_patch_residual={args.lambda_patch_residual}\n")
         log.write(f"joint_envmap_lr={args.joint_envmap_lr}\n")
         log.write(f"neighbor_k={args.neighbor_k}\n")
         log.write(f"num_views={args.num_views}\n")
@@ -164,6 +169,7 @@ def main():
         mv_checkpoint=args.mv_checkpoint,
         gs_feature_lr=args.gs_feature_lr,
         gs_patch_lr=args.gs_patch_lr,
+        lambda_patch_residual=args.lambda_patch_residual,
         joint_envmap_lr=args.joint_envmap_lr,
         neighbor_k=args.neighbor_k,
         num_views=args.num_views,

@@ -165,3 +165,11 @@
 ## 2026-12-03 Codex 聊天中的 WSL 文件链接
 
 在 Codex 聊天中引用本地 WSL 仓库的文档或代码时，使用正斜杠 UNC 绝对路径，例如 `[joint.py](//wsl.localhost/Ubuntu-24.04/home/likethis/ref-mv/ref_mv/joint.py)`。该格式直接链接 WSL 原文件。 文档链接已由用户验证。
+
+
+## D-020：对注入 MVInverse 的 patch token 残差加弱正则
+
+- 日期 2026-12-04
+- 状态 已确认
+- Ref-MV 在 D-007 的残差注入路径上新增均方正则，约束 `gs_tokens` 偏离零的幅度。该项是本项目新增实验设置，作用于 `gs` 和 `coord` 的共同投影输出。
+- 权重默认 `1e-3`，可设为零做对照。默认值是首轮实验设置，实际占比和训练效果待验证。参数和 TensorBoard 指标见 [运行配置](../configs/README.md#patch-token-残差正则)。
