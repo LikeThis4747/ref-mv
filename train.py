@@ -80,6 +80,8 @@ def main():
     args = parser.parse_args(sys.argv[1:])
     if not 0 <= args.joint_after_iter < args.iterations:
         parser.error("--joint_after_iter must be nonnegative and less than --iterations")
+    if args.joint_feature_source == "gs" and args.coord_bounds is not None:
+        parser.error("--coord_bounds requires --joint_feature_source coord")
     if args.joint_feature_source == "coord" and args.coord_feature_dim < 1:
         parser.error("--coord_feature_dim must be positive")
     if args.joint_feature_source == "coord" and args.joint_checkpoint is None:

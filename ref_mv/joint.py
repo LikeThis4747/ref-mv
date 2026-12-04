@@ -64,6 +64,23 @@ class RefMVModel(nn.Module):
         pixels[valid] = coord_feature
         return pixels.reshape(camera.image_height, camera.image_width, self.feature_dim).permute(2, 0, 1)
 
+    def predict_material(self, images, patch_tokens):
+        # FP16 inference is fine, but its backward pass underflows on the RGB loss.
+        dtype = torch.float16
+        if images.is_cuda and (self.training or torch.is_grad_enabled()):
+            with torch.cuda.device(images.device):
+                dtype = (
+                    torch.bfloat16
+                    if torch.cuda.is_bf16_supported(including_emulation=False)
+                    else torch.float32
+                )
+        with torch.amp.autocast("cuda", dtype=dtype, enabled=images.is_cuda and dtype != torch.float32):
+            return self.mvinverse(
+                images,
+                hidden_patch_residual=patch_tokens,
+                output_names=("albedo", "metallic", "roughness"),
+            )
+
     def forward(self, cameras, pipe, background, opt,
                 reuse_rasterization=True):
         from gaussian_renderer import (
@@ -113,13 +130,7 @@ class RefMVModel(nn.Module):
             )
 
         gs_tokens = self.gs_patch_embed(features).flatten(2).transpose(1, 2)
-        # MVInverse's official inference path runs the frozen model in fp16 autocast.
-        with torch.amp.autocast("cuda", dtype=torch.float16):
-            material = self.mvinverse(
-                images.unsqueeze(0),
-                hidden_patch_residual=gs_tokens.unsqueeze(0),
-                output_names=("albedo", "metallic", "roughness"),
-            )
+        material = self.predict_material(images.unsqueeze(0), gs_tokens.unsqueeze(0))
 
         render_pkgs = []
         for index, (camera, rasterized) in enumerate(zip(cameras, rasterized_views)):
@@ -235,6 +246,11 @@ def initialize_joint(gaussians, mv_checkpoint, feature_dim, feature_lr,
                      patch_lr, joint_checkpoint=None, expected_iteration=None,
                      feature_source="gs", coord_bounds=None, coord_feature_lr=0.001):
     from inference import load_model
+
+    if feature_source not in ("gs", "coord"):
+        raise ValueError(f"Unknown joint feature source: {feature_source}")
+    if feature_source == "gs" and coord_bounds is not None:
+        raise ValueError("Coordinate bounds require --joint_feature_source coord")
 
     state = None
     initial_feature = None
