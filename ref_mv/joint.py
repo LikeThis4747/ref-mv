@@ -18,6 +18,7 @@ class RefMVModel(nn.Module):
         self.gaussians = gaussians
         self.mvinverse = mvinverse.eval().requires_grad_(False)
         self.feature_dim = feature_dim
+        self._debug_coord_depth_cache = {}
         self.feature_source = "gs" if coord_bounds is None else "coord"
         if coord_bounds is not None:
             bounds = torch.as_tensor(coord_bounds, dtype=torch.float32)
@@ -44,13 +45,34 @@ class RefMVModel(nn.Module):
         self.mvinverse.eval()
         return self
 
-    def query_coord_feature(self, camera, regularizations):
+    def _debug_coord_depth(self, camera, rendered_depth):
+        from utils.camera_utils import material_gt_for_preview
+
+        if camera not in self._debug_coord_depth_cache:
+            depth = material_gt_for_preview(camera, ("depth",)).get("depth")
+            if depth is None:
+                raise ValueError(f"--debug_coord_gt_depth requires Blender GT depth for {camera.image_name}")
+            if depth.shape != rendered_depth.shape:
+                raise ValueError(
+                    f"GT depth for {camera.image_name} has shape {tuple(depth.shape)}, "
+                    f"expected {tuple(rendered_depth.shape)}"
+                )
+            self._debug_coord_depth_cache[camera] = depth.detach().cpu()
+        return self._debug_coord_depth_cache[camera].to(rendered_depth)
+
+    def query_coord_feature(self, camera, regularizations, *, debug_gt_depth=False):
         from utils.point_utils import depths_to_points
 
-        depth = regularizations["surf_depth"].detach()
+        rendered_depth = regularizations["surf_depth"].detach()
         with torch.no_grad():
+            valid = rendered_depth.isfinite() & (rendered_depth > 0) & (regularizations["render_alpha"] > 0)
+            depth = rendered_depth
+            if debug_gt_depth:
+                # Temporary Blender diagnostic. Keep the original depth for shading and losses.
+                depth = self._debug_coord_depth(camera, rendered_depth)
+                valid &= depth.isfinite() & (depth > 0)
             world = depths_to_points(camera, depth)
-            valid = (depth.isfinite() & (depth > 0) & (regularizations["render_alpha"] > 0)).flatten()
+            valid = valid.flatten()
             lower, upper = self.coord_bounds
             xyz = 2 * (world[valid] - lower) / (upper - lower) - 1
             encoded = [xyz]
@@ -117,7 +139,9 @@ class RefMVModel(nn.Module):
             if self.feature_source == "coord":
                 regularizations = compute_2dgs_normal_and_regularizations(rasterized["allmap"], camera, pipe)
                 rasterized["regularizations"] = regularizations
-                feature_maps.append(self.query_coord_feature(camera, regularizations))
+                feature_maps.append(self.query_coord_feature(
+                    camera, regularizations, debug_gt_depth=getattr(opt, "debug_coord_gt_depth", False),
+                ))
             else:
                 feature_maps.append(rasterized["gs_feature"])
 

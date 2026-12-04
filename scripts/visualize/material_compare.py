@@ -152,6 +152,7 @@ def render_checkpoint(model_path: Path, iteration: int, camera_index: int):
     run_config = read_run_config(model_path / "run_config.txt")
     feature_source = getattr(cfg, "joint_feature_source", "gs") if joint_path.exists() else "gs"
     feature_dim = getattr(cfg, f"{feature_source}_feature_dim", 1) if joint_path.exists() else 1
+    opt.debug_coord_gt_depth = feature_source == "coord" and run_config.get("debug_coord_gt_depth", False)
     joint_model, _ = initialize_joint(
         gaussians=gaussians,
         mv_checkpoint=run_config.get("mv_checkpoint", "maddog241/mvinverse"),

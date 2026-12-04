@@ -67,6 +67,10 @@ def main():
     parser.add_argument("--coord_feature_lr", type=float, default=0.001)
     parser.add_argument("--coord_bounds", type=Path,
                         help="Fixed visible-surface bounds JSON; defaults to coord_bounds.json in the dataset")
+    parser.add_argument(
+        "--debug_coord_gt_depth", action="store_true",
+        help="Temporary Blender-only diagnostic: use GT depth for coord feature queries only",
+    )
     parser.add_argument("--gs_patch_lr", type=float, default=5e-5)
     parser.add_argument(
         "--joint_envmap_lr",
@@ -80,6 +84,8 @@ def main():
     args = parser.parse_args(sys.argv[1:])
     if not 0 <= args.joint_after_iter < args.iterations:
         parser.error("--joint_after_iter must be nonnegative and less than --iterations")
+    if args.debug_coord_gt_depth and args.joint_feature_source != "coord":
+        parser.error("--debug_coord_gt_depth requires --joint_feature_source coord")
     if args.joint_feature_source == "gs" and args.coord_bounds is not None:
         parser.error("--coord_bounds requires --joint_feature_source coord")
     if args.joint_feature_source == "coord" and args.coord_feature_dim < 1:
@@ -134,6 +140,9 @@ def main():
         log.write(f"coord_feature_dim={args.coord_feature_dim}\n")
         log.write(f"coord_feature_lr={args.coord_feature_lr}\n")
         log.write(f"coord_bounds={args.coord_bounds}\n")
+        log.write(f"debug_coord_gt_depth={args.debug_coord_gt_depth}\n")
+        if args.debug_coord_gt_depth:
+            log.write("debug_experiment=Blender GT depth for coord queries only; not the paper method\n")
         log.write(f"gs_feature_dim={args.gs_feature_dim}\n")
         log.write(f"gs_feature_lr={args.gs_feature_lr}\n")
         log.write(f"gs_patch_lr={args.gs_patch_lr}\n")
@@ -146,6 +155,7 @@ def main():
     dataset.joint_patch_size = 14
     opt = optimization_params.extract(args)
     opt.keep_ref_albedo = args.keep_ref_albedo
+    opt.debug_coord_gt_depth = args.debug_coord_gt_depth
     joint_args = Namespace(
         ref_model_path=args.ref_model_path,
         ref_iteration=args.ref_iteration,
