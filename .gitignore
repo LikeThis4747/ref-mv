@@ -27,3 +27,6 @@ output/
 # Local WSL auxiliary experiment command log
 run_office_refgaussian_local.sh
 *.sh
+# Version experiment launchers, except the local-only command.
+!/scripts/experiments/*.sh
+/scripts/experiments/run_office_refgaussian_local.sh

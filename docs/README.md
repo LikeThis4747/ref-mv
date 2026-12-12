@@ -6,6 +6,8 @@
 
 ## 当前入口
 
+- [2026-12-12 材质先验研究规划](plans/2026-12-12-material-prior-roadmap.md)（候选，未实施） · [按需创建的同日实验脚本与登记模板](../scripts/experiments/README.md)
+
 - `STATUS.md`：当前阶段、下一步和边界的短摘要。
 - `IMPLEMENTATION_PLAN.md`：当前方案与历史方案的索引。
 - `DECISIONS.md`：按日期追加的已确认决定。

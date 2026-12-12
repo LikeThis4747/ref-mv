@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
+# 历史脚本日期 2026-11-14（迁移前文件修改日，非每组实际运行日）
+# 目的  比较 Ref 与联合训练
+# 数据集  office/office_0422_refgaussian_60views
+# 条件  r2，Ref 20k 与两组 30k，使用两张 GPU。
+# 输出核对  以实际运行目录、cfg_args 和日志为准。
 
 set -euo pipefail
 
-cd "$(dirname "${BASH_SOURCE[0]}")"
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 source scripts/env.sh
 PYTHON_BIN="${PYTHON_BIN:-python}"
 

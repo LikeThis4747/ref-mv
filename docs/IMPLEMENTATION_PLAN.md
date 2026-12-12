@@ -6,6 +6,8 @@
 
 ## 当前方案
 
+- [2026-12-12 材质先验研究规划](plans/2026-12-12-material-prior-roadmap.md)（候选，未实施） · [按需创建的同日实验脚本与登记模板](../scripts/experiments/README.md)
+
 - 2026-12-03：[Coord feature 首轮拟实现方案](plans/2026-12-03-coordinate-feature-implementation.md)（已实现，完成短程验证）
 
 - 2026-12-03：[三维坐标条件特征首轮方案](plans/2026-12-03-coordinate-conditioned-mvinverse-first-pass.md)（实施细节待讨论，承接[伪代码草案](plans/2026-12-03-coordinate-conditioned-mvinverse-pseudocode.md)和[框架草案](plans/2026-12-03-coordinate-conditioned-mvinverse.md)）

@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
+# 历史脚本日期 2026-11-27（迁移前文件修改日，非每组实际运行日）
+# 目的  比较带 GT 法线和深度监督的联合起点
+# 数据集  sofa_0511_refgaussian_sample70_blendercoords
+# 条件  r2，J3 和 J20 至 30k。具体间接光起点见各命令。
+# 输出核对  以实际运行目录、cfg_args 和日志为准。
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${SCRIPT_DIR}"
 source scripts/env.sh
 
