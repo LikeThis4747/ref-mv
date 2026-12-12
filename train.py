@@ -56,6 +56,11 @@ def main():
         "--joint_after_iter", type=int, default=0,
         help="Start joint training on surfel steps after this iteration",
     )
+    parser.add_argument("--mv_loss_after_iter", type=int, default=0,
+                        help="Start MV supervision on surfel steps strictly after this iteration")
+    for name in ("albedo", "metallic", "roughness"):
+        parser.add_argument(f"--lambda_mv_{name}", type=float, default=0.0,
+                            help="Positive weight selects Ref with frozen MV targets instead of Joint")
     parser.add_argument("--mv_checkpoint", type=str, default="maddog241/mvinverse")
     parser.add_argument("--keep_ref_albedo", action="store_true",
                         help="Use Ref albedo with MVInverse metallic and roughness")
@@ -84,6 +89,20 @@ def main():
     parser.add_argument("--num_views", type=int, default=2)
 
     args = parser.parse_args(sys.argv[1:])
+    mv_weights = {name: getattr(args, f"lambda_mv_{name}")
+                  for name in ("albedo", "metallic", "roughness")}
+    if not all(0 <= w < float("inf") for w in mv_weights.values()):
+        parser.error("MV loss weights must be finite and nonnegative")
+    if not 0 <= args.mv_loss_after_iter < args.iterations:
+        parser.error("--mv_loss_after_iter must be nonnegative and less than --iterations")
+    if any(mv_weights.values()):
+        if args.joint_checkpoint or args.joint_after_iter or args.debug_coord_gt_depth:
+            parser.error("MV loss replaces Joint; use --mv_loss_after_iter and Ref weights only")
+        if args.num_views < 1 or args.neighbor_k < args.num_views - 1:
+            parser.error("MV loss needs 1 <= num_views <= neighbor_k + 1")
+        if max(args.volume_render_until_iter, args.init_until_iter if args.initial else 0,
+               args.ref_iteration or 0) >= args.iterations:
+            parser.error("MV loss requires at least one trainable surfel step")
     if not 0.0 <= args.lambda_patch_residual < float("inf"):
         parser.error("--lambda_patch_residual must be finite and nonnegative")
     if not 0 <= args.joint_after_iter < args.iterations:
@@ -94,7 +113,7 @@ def main():
         parser.error("--coord_bounds requires --joint_feature_source coord")
     if args.joint_feature_source == "coord" and args.coord_feature_dim < 1:
         parser.error("--coord_feature_dim must be positive")
-    if args.joint_feature_source == "coord" and args.joint_checkpoint is None:
+    if not any(mv_weights.values()) and args.joint_feature_source == "coord" and args.joint_checkpoint is None:
         args.coord_bounds = args.coord_bounds or Path(args.source_path) / "coord_bounds.json"
         if not args.coord_bounds.is_file():
             parser.error(f"Missing coordinate bounds: {args.coord_bounds}. Run scripts/experiments/coord_bounds.py.")
@@ -140,6 +159,10 @@ def main():
     with open(os.path.join(args.model_path, "run_config.txt"), "a", encoding="utf-8") as log:
         log.write(f"[{datetime.now().isoformat(timespec='seconds')}]\n")
         log.write(f"command={shlex.join([sys.executable, *sys.argv])}\n")
+        if any(mv_weights.values()):
+            log.write(f"mode=mv_loss\nmv_loss_after_iter={args.mv_loss_after_iter}\n")
+            for name, weight in mv_weights.items():
+                log.write(f"lambda_mv_{name}={weight}\n")
         log.write(f"joint_feature_source={args.joint_feature_source}\n")
         log.write(f"coord_feature_dim={args.coord_feature_dim}\n")
         log.write(f"coord_feature_lr={args.coord_feature_lr}\n")
@@ -166,6 +189,8 @@ def main():
         ref_iteration=args.ref_iteration,
         joint_checkpoint=args.joint_checkpoint,
         joint_after_iter=args.joint_after_iter,
+        mv_weights={k: w for k, w in mv_weights.items() if w},
+        mv_loss_after_iter=args.mv_loss_after_iter,
         mv_checkpoint=args.mv_checkpoint,
         gs_feature_lr=args.gs_feature_lr,
         gs_patch_lr=args.gs_patch_lr,

@@ -230,6 +230,43 @@ def build_neighbor_table(cameras, neighbor_k):
     ]
 
 
+MV_MAPS = {"albedo": "base_color_map", "metallic": "refl_strength_map",
+           "roughness": "roughness_map"}
+
+
+class MVTeacher:
+    """Frozen MVInverse, with the original Ref camera as the first view."""
+
+    def __init__(self, cameras, args):
+        from inference import load_model
+
+        self.count = args.num_views - 1
+        indices = build_neighbor_table(cameras, args.neighbor_k if self.count else 0)
+        self.neighbors = {cam: [cameras[j] for j in ids] for cam, ids in zip(cameras, indices)}
+        if any(len(group) < self.count for group in self.neighbors.values()):
+            raise ValueError("Insufficient training neighbors within 30 degrees for MV loss")
+        self.mv = load_model(args.mv_checkpoint, "cuda").eval().requires_grad_(False)
+
+    @torch.no_grad()
+    def predict(self, camera):
+        views = [camera] + random.sample(self.neighbors[camera], self.count)
+        images = torch.stack([v.original_image[:3] for v in views]).cuda()
+        with torch.amp.autocast("cuda", dtype=torch.float16):
+            maps = self.mv(images[None], output_names=tuple(MV_MAPS))
+        return {k: v[0, 0].permute(2, 0, 1).float().contiguous() for k, v in maps.items()}
+
+
+def mv_material_loss(package, targets, weights):
+    losses = {}
+    for name in weights:
+        pred = package[MV_MAPS[name]]
+        target = targets[name]
+        if pred.shape != target.shape:
+            raise ValueError(f"MV {name} shape mismatch: {pred.shape} vs {target.shape}")
+        losses[name] = nn.functional.mse_loss(pred, target.detach())
+    return sum(weights[k] * v for k, v in losses.items()), losses
+
+
 class CameraSampler:
     def __init__(self, cameras, num_views, neighbor_k):
         if not cameras:
