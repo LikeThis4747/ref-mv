@@ -79,6 +79,10 @@ def main():
     parser.add_argument("--gs_patch_lr", type=float, default=5e-5)
     parser.add_argument("--lambda_patch_residual", type=float, default=1e-3,
                         help="Weight for mean squared patch-token residual (0 disables the loss)")
+    parser.add_argument("--lambda_patch_residual_end", type=float, default=None,
+                        help="Final Joint patch penalty weight (omit for fixed weight)")
+    parser.add_argument("--patch_residual_decay_interval", type=int, default=2000,
+                        help="Joint steps per constant-weight block, starting at the first Joint step")
     parser.add_argument(
         "--joint_envmap_lr",
         type=float,
@@ -105,6 +109,13 @@ def main():
             parser.error("MV loss requires at least one trainable surfel step")
     if not 0.0 <= args.lambda_patch_residual < float("inf"):
         parser.error("--lambda_patch_residual must be finite and nonnegative")
+    if args.patch_residual_decay_interval <= 0:
+        parser.error("--patch_residual_decay_interval must be positive")
+    if args.lambda_patch_residual_end is not None:
+        if not 0 <= args.lambda_patch_residual_end <= args.lambda_patch_residual:
+            parser.error("--lambda_patch_residual_end must be between zero and --lambda_patch_residual")
+        if any(mv_weights.values()):
+            parser.error("Patch residual decay is only available in Joint mode")
     if not 0 <= args.joint_after_iter < args.iterations:
         parser.error("--joint_after_iter must be nonnegative and less than --iterations")
     if args.debug_coord_gt_depth and args.joint_feature_source != "coord":
@@ -174,6 +185,8 @@ def main():
         log.write(f"gs_feature_lr={args.gs_feature_lr}\n")
         log.write(f"gs_patch_lr={args.gs_patch_lr}\n")
         log.write(f"lambda_patch_residual={args.lambda_patch_residual}\n")
+        log.write(f"lambda_patch_residual_end={args.lambda_patch_residual_end}\n")
+        log.write(f"patch_residual_decay_interval={args.patch_residual_decay_interval}\n")
         log.write(f"joint_envmap_lr={args.joint_envmap_lr}\n")
         log.write(f"neighbor_k={args.neighbor_k}\n")
         log.write(f"num_views={args.num_views}\n")
@@ -195,6 +208,8 @@ def main():
         gs_feature_lr=args.gs_feature_lr,
         gs_patch_lr=args.gs_patch_lr,
         lambda_patch_residual=args.lambda_patch_residual,
+        lambda_patch_residual_end=args.lambda_patch_residual_end,
+        patch_residual_decay_interval=args.patch_residual_decay_interval,
         joint_envmap_lr=args.joint_envmap_lr,
         neighbor_k=args.neighbor_k,
         num_views=args.num_views,
