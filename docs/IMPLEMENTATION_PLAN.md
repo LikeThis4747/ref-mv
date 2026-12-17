@@ -6,6 +6,10 @@
 
 ## 当前方案
 
+- [2026-12-17 视觉效果改进计划](plans/2026-12-17-feature-quality.md)（方向讨论，未实施）
+
+- [2026-12-16 两个相近视角的材质一致性 Loss](plans/2026-12-16-two-view-material-consistency.md)（补充计划，已完成双视角测量，未训练）
+
 - [2026-12-12 材质先验研究规划](plans/2026-12-12-material-prior-roadmap.md)（候选，未实施） · [按需创建的同日实验脚本与登记模板](../scripts/experiments/README.md)
 
 - 2026-12-03：[Coord feature 首轮拟实现方案](plans/2026-12-03-coordinate-feature-implementation.md)（已实现，完成短程验证）
