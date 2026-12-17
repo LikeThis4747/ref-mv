@@ -51,6 +51,8 @@ def main():
     # Joint defaults reuse the closest upstream learning-rate scales.
     parser.add_argument("--ref_model_path", type=str, default=None)
     parser.add_argument("--ref_iteration", type=int, default=None)
+    parser.add_argument("--static_patch_confidence", action="store_true",
+                        help="Cache Ref observation weights once for Coord Joint (D-024)")
     parser.add_argument("--joint_checkpoint", type=str, default=None)
     parser.add_argument(
         "--joint_after_iter", type=int, default=0,
@@ -99,6 +101,8 @@ def main():
         parser.error("MV loss weights must be finite and nonnegative")
     if not 0 <= args.mv_loss_after_iter < args.iterations:
         parser.error("--mv_loss_after_iter must be nonnegative and less than --iterations")
+    if args.static_patch_confidence and (args.joint_feature_source != "coord" or any(mv_weights.values())):
+        parser.error("--static_patch_confidence requires Coord Joint without MV loss")
     if any(mv_weights.values()):
         if args.joint_checkpoint or args.joint_after_iter or args.debug_coord_gt_depth:
             parser.error("MV loss replaces Joint; use --mv_loss_after_iter and Ref weights only")
@@ -174,6 +178,7 @@ def main():
             log.write(f"mode=mv_loss\nmv_loss_after_iter={args.mv_loss_after_iter}\n")
             for name, weight in mv_weights.items():
                 log.write(f"lambda_mv_{name}={weight}\n")
+        log.write(f"static_patch_confidence_requested={args.static_patch_confidence}\n")
         log.write(f"joint_feature_source={args.joint_feature_source}\n")
         log.write(f"coord_feature_dim={args.coord_feature_dim}\n")
         log.write(f"coord_feature_lr={args.coord_feature_lr}\n")
@@ -201,6 +206,7 @@ def main():
         ref_model_path=args.ref_model_path,
         ref_iteration=args.ref_iteration,
         joint_checkpoint=args.joint_checkpoint,
+        static_patch_confidence=args.static_patch_confidence,
         joint_after_iter=args.joint_after_iter,
         mv_weights={k: w for k, w in mv_weights.items() if w},
         mv_loss_after_iter=args.mv_loss_after_iter,

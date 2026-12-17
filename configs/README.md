@@ -17,13 +17,19 @@
 
 ## Patch token 残差正则
 
-联合训练对实际加到 DINO patch tokens 上的残差 `gs_tokens` 使用
+联合训练对加权前的原始残差 `gs_tokens` 使用
 `lambda_patch_residual * gs_tokens.float().square().mean()`。该均值覆盖所有联合视角、
 patch 和通道，`gs` 与 `coord` 共用同一项。权重写入 `run_config.txt`。
 传入 `--lambda_patch_residual 0` 可以关闭正则，TensorBoard 仍记录残差 RMS。
 
-TensorBoard 的 `train_loss_patches/` 下有三个联合训练指标。
+TensorBoard 的 `train_loss_patches/` 下包含以下指标。
 
 - `patch_residual_rms` 是残差均方根。
 - `patch_residual_loss` 是加进训练目标的加权正则值。
 - `patch_residual_fraction` 是加权正则值除以加正则前的各视角 loss 均值，`0.005` 表示 `0.5%`。
+
+## 静态 Patch 置信度（D-024）
+
+新训练在原 Coord Joint 命令中加 `--joint_feature_source coord --static_patch_confidence`。默认关闭，GS 和 MV 直接监督模式不支持。首次 Joint 更新前用接入时几何生成固定缓存，训练和测试相机均可查询；只有训练相机提供支持。与[冻结方案](../docs/plans/2026-12-17-static-patch-confidence.md)一致，XYZ 每步重算，置信度不刷新。启用时 `patch_residual_rms` 记录原始幅度，`injected_rms` 记录调制后的幅度。
+
+`joint.pt` 保存缓存和参考几何指纹。续训时自动沿用，省略开关不会取消缓存。旧 Joint 权重默认仍不加权，显式开启但缺少缓存会报错，需从原始 Ref 接入权重开始。新增相机由调用方提供原始几何并调用 `model.confidence.add_views(ref_gaussians, pipe, background, train_cameras, new_cameras)`；参考几何不匹配或查询未知视角会报错。仅保存 Joint 权重不能还原接入时几何。

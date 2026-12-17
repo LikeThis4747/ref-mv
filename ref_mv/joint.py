@@ -6,8 +6,7 @@ import random
 import torch
 from torch import nn
 
-
-PATCH_SIZE = 14
+from ref_mv.confidence import PATCH_SIZE, ConfidenceCache, build_cache
 
 
 class RefMVModel(nn.Module):
@@ -19,6 +18,7 @@ class RefMVModel(nn.Module):
         self.mvinverse = mvinverse.eval().requires_grad_(False)
         self.feature_dim = feature_dim
         self._debug_coord_depth_cache = {}
+        self.confidence = None
         self.feature_source = "gs" if coord_bounds is None else "coord"
         if coord_bounds is not None:
             bounds = torch.as_tensor(coord_bounds, dtype=torch.float32)
@@ -39,6 +39,28 @@ class RefMVModel(nn.Module):
             stride=PATCH_SIZE,
             bias=False,
         )
+
+    def prepare_confidence(self, scene, pipe, bg, args):
+        if self.confidence is None and not getattr(args, "static_patch_confidence", False):
+            return
+        train, test = scene.getTrainCameras(), scene.getTestCameras()
+        if self.confidence is None:
+            if args.joint_checkpoint is not None:
+                raise ValueError("Legacy Joint has no confidence cache; start from the original Ref geometry")
+            if self.feature_source != "coord":
+                raise ValueError("Static patch confidence requires Coord Joint")
+            self.confidence = build_cache(self.gaussians, pipe, bg, train, [*train, *test])
+        self.confidence.validate(train, test)
+        print(f"Static patch confidence: {len(self.confidence.maps)} views, "
+              f"reference {self.confidence.reference[:12]}")
+
+    def inject_tokens(self, raw, cameras):
+        if self.confidence is None:
+            return raw
+        weights = torch.stack([self.confidence.lookup(cam) for cam in cameras])
+        if weights.shape != (*raw.shape[:2], 1):
+            raise ValueError("Static confidence does not match the Joint patch grid")
+        return raw * weights.detach().to(raw)
 
     def train(self, mode=True):
         super().train(mode)
@@ -154,7 +176,9 @@ class RefMVModel(nn.Module):
             )
 
         gs_tokens = self.gs_patch_embed(features).flatten(2).transpose(1, 2)
-        material = self.predict_material(images.unsqueeze(0), gs_tokens.unsqueeze(0))
+        # D-020 regularizes the raw tokens even when D-024 attenuates the injection.
+        injected = self.inject_tokens(gs_tokens, cameras)
+        material = self.predict_material(images.unsqueeze(0), injected.unsqueeze(0))
 
         render_pkgs = []
         for index, (camera, rasterized) in enumerate(zip(cameras, rasterized_views)):
@@ -191,6 +215,7 @@ class RefMVModel(nn.Module):
             "material": material,
             "feature_maps": features,
             "gs_tokens": gs_tokens,
+            "injected_tokens": injected,
         }
 
     def render_camera(self, viewpoint_camera, pc, pipe, bg_color,
@@ -360,6 +385,10 @@ def initialize_joint(gaussians, mv_checkpoint, feature_dim, feature_lr,
     model = RefMVModel(gaussians, mvinverse, feature_dim, coord_bounds).to(device)
     if state is not None:
         model.gs_patch_embed.load_state_dict(state["gs_patch_embed"])
+        if "patch_confidence" in state:
+            if feature_source != "coord":
+                raise ValueError("Unexpected confidence cache in GS checkpoint")
+            model.confidence = ConfidenceCache.restore(state["patch_confidence"], device)
     patch_optimizer = torch.optim.Adam(model.gs_patch_embed.parameters(), lr=patch_lr)
     if feature_source == "coord":
         if state is not None:
@@ -388,4 +417,6 @@ def save_joint_checkpoint(model_path, iteration, model, gaussians):
     else:
         state["coord_bounds"] = model.coord_bounds.detach().cpu()
         state["coord_mlp"] = {key: value.detach().cpu() for key, value in model.coord_mlp.state_dict().items()}
+    if model.confidence is not None:
+        state["patch_confidence"] = model.confidence.pack()
     torch.save(state, joint_checkpoint_path(model_path, iteration))

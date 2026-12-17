@@ -163,6 +163,8 @@ def render_checkpoint(model_path: Path, iteration: int, camera_index: int):
         joint_checkpoint=str(joint_path) if joint_path.exists() else None,
         expected_iteration=iteration if joint_path.exists() else None,
     )
+    if joint_model.confidence is not None:
+        joint_model.confidence.validate(cameras, scene.getTestCameras())
     joint_model.eval()
 
     with torch.no_grad():
