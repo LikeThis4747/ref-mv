@@ -6,6 +6,8 @@
 
 ## 当前方案
 
+- [Coord Joint 静态 Patch 置信度初版](plans/2026-12-17-static-patch-confidence.md)（D-024，已冻结，待实现） · [拟实现代码与改动量](plans/2026-12-17-static-patch-confidence-draft.md)
+- [三维观测置信度冻结方案](plans/2026-12-17-observation-confidence-frozen.md)（D-023，方向权重 1.1，接入见 D-024）
 - [2026-12-17 视觉效果改进计划](plans/2026-12-17-feature-quality.md)（方向讨论，未实施）
 
 - [2026-12-16 两个相近视角的材质一致性 Loss](plans/2026-12-16-two-view-material-consistency.md)（补充计划，已完成双视角测量，未训练）
